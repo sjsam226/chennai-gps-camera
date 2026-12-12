@@ -14,6 +14,7 @@
  * Advanced when they know their phone can take more.
  */
 import { useSettingsStore } from "../store";
+import { isIosWebKit } from "./orientation";
 import { nativeCameraAvailable } from "./nativeCamera";
 
 export type QualityPref = "auto" | "720p" | "1080p" | "max";
@@ -41,6 +42,9 @@ function detectTier(): "low" | "mid" | "high" {
   // best signal available; cores back it up when memory is hidden.
   if (gb >= 8 || (gb === 0 && cores >= 8)) return "high";
   if (gb >= 4 || (gb === 0 && cores >= 6)) return "mid";
+  // Safari/iOS hide deviceMemory and often under-report cores, which used
+  // to force the 720p "low" plan and made digital zoom look even softer.
+  if (isIosWebKit()) return "mid";
   return "low";
 }
 

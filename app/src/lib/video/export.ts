@@ -9,7 +9,10 @@
  * realtime export is a possible upgrade; this path works everywhere
  * MediaRecorder does.
  */
-import { attachHidden, canvasRecordMode } from "./canvasRecordProbe";
+import {
+  attachHidden,
+  effectiveCanvasRecordMode,
+} from "./canvasRecordProbe";
 import type { VideoRecord, WatermarkData } from "../../types";
 import { renderWatermark, type WatermarkAssets } from "../watermark/render";
 import { renderMiniMap } from "../watermark/minimap";
@@ -28,7 +31,11 @@ import {
 } from "../detect/faces";
 import { makeThumbnail } from "../img";
 import { dbFromAnalyser } from "../audio/meter";
-import { pickRecordingMime, finalizeVideoBlob } from "./postprocess";
+import {
+  pickRecordingMime,
+  finalizeVideoBlob,
+  webmPlaybackSafe,
+} from "./postprocess";
 
 export interface CropRect {
   x: number;
@@ -83,7 +90,7 @@ export async function exportVideo(opts: VideoExportOptions): Promise<{
   // what this browser's own test said about recording a canvas
   // (canvasRecordProbe.ts): where it records canvases black, an export
   // would be a black video — say so rather than make one
-  const canvasMode = canvasRecordMode();
+  const canvasMode = effectiveCanvasRecordMode();
   if (canvasMode === "raw") {
     URL.revokeObjectURL(srcUrl);
     throw new Error("This browser saves edited videos blank — share the original instead");
@@ -180,12 +187,21 @@ export async function exportVideo(opts: VideoExportOptions): Promise<{
       ...kf,
     });
   } catch {
-    mimeType = "video/webm";
-    recorder = new MediaRecorder(new MediaStream(streamTracks), {
-      mimeType,
-      videoBitsPerSecond: 8_000_000,
-      ...kf,
-    });
+    if (!webmPlaybackSafe()) {
+      mimeType = "video/mp4";
+      recorder = new MediaRecorder(new MediaStream(streamTracks), {
+        mimeType,
+        videoBitsPerSecond: 8_000_000,
+        ...kf,
+      });
+    } else {
+      mimeType = "video/webm";
+      recorder = new MediaRecorder(new MediaStream(streamTracks), {
+        mimeType,
+        videoBitsPerSecond: 8_000_000,
+        ...kf,
+      });
+    }
   }
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => {
@@ -336,7 +352,7 @@ export async function exportVideo(opts: VideoExportOptions): Promise<{
 
   const done = new Promise<Blob>((resolve) => {
     recorder.onstop = () =>
-      resolve(new Blob(chunks, { type: mimeType || "video/webm" }));
+      resolve(new Blob(chunks, { type: mimeType || "video/mp4" }));
   });
 
   recorder.start(1000);

@@ -15,6 +15,7 @@ import { measureLensFactor, snapFactor } from "./lens-calibrate";
 import { NativeEngine, NATIVE_ZOOM_CAP } from "./camera-native";
 import { nativeCamera, nativeCameraAvailable, type NativeCameraEntry, type NativeStill } from "./nativeCamera";
 import { judgeLight, readLight, type LightReading } from "./lightmeter";
+import { isIosWebKit } from "./orientation";
 
 export type FacingMode = "environment" | "user";
 
@@ -1599,11 +1600,16 @@ export class CameraController {
         await this.track.applyConstraints({
           advanced: [{ zoom: clamped } as MediaTrackConstraintSet],
         });
+        // Stream is already zoomed — clear any leftover CSS digital crop.
+        // Leaving digitalZoom > 1 here double-cropped Chrome captures after
+        // captureZoom started honouring digitalZoom (soft / over-zoomed).
+        this.digitalZoom = 1;
+        this.applyDigitalTransform();
         this.zoomValue = clamped;
+        return this.zoomValue;
       } catch {
         // unsupported after all — ignore
       }
-      return this.zoomValue;
     }
     // Digital: crop-scale the preview; capture/record apply the same crop.
     // NEVER below 1 — cropping cannot add field of view, and scaling the
@@ -1618,7 +1624,10 @@ export class CameraController {
   /** Scale factor to crop by when capturing/recording (1 = no crop). */
   get captureZoom(): number {
     if (this.engine === "native") return 1;
-    return this.zoomInfo().hardware ? 1 : this.digitalZoom;
+    // Residual digital crop on a lens (or pure digital zoom) must still
+    // apply at capture — "hardware: true" alone used to skip the crop and
+    // save a wider frame than the pinched preview.
+    return this.digitalZoom > 1.01 ? this.digitalZoom : 1;
   }
 
   private applyDigitalTransform(): void {
@@ -2292,8 +2301,14 @@ export class CameraController {
      * the fast path is the default. Resolution is worth having; it is not
      * worth missing the shot for.
      */
+    // Full-sensor stills: user opt-in, or digital zoom on iOS WebKit
+    // (no optical zoom API — preview crop alone looks soft). Do NOT force
+    // takePhoto for digital zoom on Chromium: it reconfigures the session,
+    // often times out, and left Chrome zoomed shots softer than before.
+    const digitalCrop = this.captureZoom > 1.01;
     const wantSensor =
-      useSettingsStore.getState().settings.fullSensorStills === true;
+      useSettingsStore.getState().settings.fullSensorStills === true ||
+      (digitalCrop && isIosWebKit());
 
     if (!wantSensor && video && video.readyState >= 2) {
       const bmp = await createImageBitmap(video);
@@ -2308,7 +2323,14 @@ export class CameraController {
     if (wantSensor && window.ImageCapture) {
       try {
         const ic = new window.ImageCapture(track);
-        const blob = await ic.takePhoto();
+        // Bound the still so a slow autofocus cannot stall the shutter —
+        // especially on iOS WebKit, where takePhoto can sit for seconds.
+        const blob = await Promise.race([
+          ic.takePhoto(),
+          new Promise<never>((_, rej) =>
+            setTimeout(() => rej(new Error("takePhoto slow")), digitalCrop ? 1200 : 800)
+          ),
+        ]);
         const bmp = await createImageBitmap(blob);
         lastCaptureInfo = {
           source: "sensor",

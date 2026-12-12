@@ -1,0 +1,22 @@
+---
+description: GPS Cam rules entrypoint — see .cursor/rules/gps-cam/
+alwaysApply: true
+---
+
+# GPS Cam rules entrypoint
+
+Authoritative context is split under **`.cursor/rules/gps-cam/`**:
+
+| File | Contents |
+|------|----------|
+| `prd.mdc` | Product idea & scope |
+| `design.mdc` | UX / layout invariants |
+| `logic.mdc` | Capture, geo, packs, privacy |
+| `agent.mdc` | Agent workflow & hallucination guards |
+| `code-map.mdc` | Where code lives |
+
+Human/agent map with links: root **`AGENTS.md`**.
+
+Model cost: **`.cursor/rules/model-cost-efficiency.mdc`** — value-for-money among affordable models only (higher tiers need user confirmation).
+
+Do **not** treat this as a cloud-camera or analytics product. Capture stays on-device; the host serves static files only.

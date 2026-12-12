@@ -1,11 +1,46 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
+
+const rootDir = dirname(fileURLToPath(import.meta.url));
+const sslWanted =
+  process.env.GPSCAM_DEV_SSL === "1" ||
+  process.env.npm_lifecycle_event === "dev:ssl";
+
+function loadDevHttps():
+  | { key: Buffer; cert: Buffer }
+  | undefined {
+  if (!sslWanted) return undefined;
+  const keyPath = join(rootDir, ".certs", "localhost-key.pem");
+  const certPath = join(rootDir, ".certs", "localhost-cert.pem");
+  if (!existsSync(keyPath) || !existsSync(certPath)) {
+    throw new Error(
+      "HTTPS requested but app/.certs/localhost-{key,cert}.pem missing. Run: npm run gen:cert"
+    );
+  }
+  return {
+    key: readFileSync(keyPath),
+    cert: readFileSync(certPath),
+  };
+}
+
+const https = loadDevHttps();
 
 export default defineConfig({
   define: {
     // build stamp — shown in About so users can confirm auto-update landed
     __BUILD_TS__: JSON.stringify(new Date().toISOString()),
+  },
+  server: {
+    host: true,
+    ...(https ? { https } : {}),
+  },
+  preview: {
+    host: true,
+    ...(https ? { https } : {}),
   },
   plugins: [
     react(),

@@ -1,0 +1,43 @@
+---
+description: GPS Cam capture, geo, packs, privacy, and EXIF contracts
+alwaysApply: true
+---
+
+# GPS Cam logic contracts
+
+## Capture path (hard)
+- Shutter → `grabFrame` / queue only. **No `fetch`, geocode, or pack download on the tap→saved path.**
+- Network waits (fresh fix, address settle) are **bounded** then deferred to `backfill.ts` / `lateFix.ts`.
+- Authority: `app/src/lib/capture.ts`, `captureQueue.ts`, `geocode.ts` headers.
+
+## Jurisdiction honesty
+- Ward / zone / L&O / traffic come from **pack polygons** (`lookup.ts`) — never from geocoder guesses.
+- Missing published boundaries → omit or `wardPending` (e.g. Avadi). Do not invent.
+- `scope: "out"` when no layer matches; legacy `"gcc"|"tambaram"|"avadi"` may exist on old photos — keep rendering.
+- Accuracy gate: `ATTRIBUTABLE_M` in `location.ts` (~100 m). Coarse GPS or missing accuracy → `approximate`; do not wrongful-attribute wards.
+- Safari/iOS: no parallel coarse (Wi‑Fi/cell) watch — fused fixes were optimistic and slightly wrong; drop measurements older than ~8 s; refresh stamped fix after sensor stills.
+- Bind lookup to capture coords: `loadedPackFor` + fresh `lookup`; tight jurisdiction reuse (~20 m) vs looser address reuse.
+
+## Packs
+- Index: `app/public/data/packs/index.json` (NetworkFirst / OTA version).
+- Load: `geodata.ts` — smallest matching bbox; IDB cache `pack:{id}`; `chennai` often precached in PWA.
+- Roads tiles are optional refinement (`roads.ts`) — not required for ward/police.
+- Rebuild: `npm run geodata` (`scripts/build-packs.mjs`). Validate with `check:packs`.
+
+## Address & DIGIPIN
+- Reverse geocode is **background only** (Nominatim / user keys / Android `Geocoder` / `off`).
+- DIGIPIN computed offline (`digipin.ts`) — country-wide, optional field.
+- Address pins (`addressPins.ts`) can override display address without rewriting EXIF GPS.
+
+## EXIF vs watermark
+- EXIF carries **true GPS** (and honesty metadata) regardless of what the visible card shows (`exif.ts`).
+- Card may show chosen/overridden address, late fix, or mock disclosure — never fake EXIF coords to match a lie.
+
+## Storage & privacy
+- IndexedDB: `media` + `blobs` + `kv` (`db.ts`). No server persistence of user media.
+- Host = static files only. Optional outbound: pack index/packs, geocode, Google map thumb, ML assets — all user-controllable where settings exist.
+- No accounts, analytics, or silent exfil.
+
+## Single watermark renderer
+- `renderWatermark` in `watermark/render.ts` is the only stamp path for preview, capture, and recomposite.
+- Pass assets in (`WatermarkAssets`); do not hide singleton image loads inside the draw path.

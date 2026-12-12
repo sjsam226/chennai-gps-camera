@@ -30,9 +30,31 @@ export const RECORD_MIME_CANDIDATES = [
   "video/webm",
 ];
 
+/**
+ * Safari (desktop) and every iOS browser (all WebKit) often cannot decode
+ * WebM in `<video>` — a saved WebM plays as a blank/gray frame. Never
+ * pick or fall back to WebM on those engines.
+ */
+export function webmPlaybackSafe(): boolean {
+  if (typeof navigator === "undefined") return true;
+  const ua = navigator.userAgent;
+  if (/iPad|iPhone|iPod/.test(ua)) return false;
+  if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+    return false;
+  // Desktop Safari (exclude Chrome/Edge/Firefox that also contain "Safari")
+  if (/Safari/i.test(ua) && !/Chrome|Chromium|Edg|CriOS|FxiOS|Android/i.test(ua))
+    return false;
+  return true;
+}
+
 export function pickRecordingMime(): string {
+  const allowWebm = webmPlaybackSafe();
   return (
-    RECORD_MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m)) ?? ""
+    RECORD_MIME_CANDIDATES.find(
+      (m) =>
+        (allowWebm || !m.startsWith("video/webm")) &&
+        MediaRecorder.isTypeSupported(m)
+    ) ?? ""
   );
 }
 

@@ -25,8 +25,13 @@ import { nativeAudioFocus } from "../lib/native";
 import { signStyle } from "../lib/watermark/chennaiSign";
 import { latLngToDigipin } from "../lib/geo/digipin";
 import { useLiveStore, useSettingsStore } from "../store";
-import { physicalRotation } from "../lib/orientation";
-import { attachHidden, canvasRecordMode, probeCanvasRecording } from "../lib/video/canvasRecordProbe";
+import { isIosWebKit, physicalRotation } from "../lib/orientation";
+import {
+  attachHidden,
+  canvasRecordMode,
+  effectiveCanvasRecordMode,
+  probeCanvasRecording,
+} from "../lib/video/canvasRecordProbe";
 import { addressPinsVersion } from "../lib/geo/addressPins";
 import AddressPicker from "./AddressPicker";
 import {
@@ -41,7 +46,7 @@ import { hapticTap, hapticDouble } from "../lib/haptics";
 import { listMedia, getBlob, newId, SavedAsDownload, storageWorks } from "../lib/db";
 import { detectFaces, type DetectedBox } from "../lib/detect/faces";
 import { BoxTracker } from "../lib/detect/tracker";
-import { pickRecordingMime } from "../lib/video/postprocess";
+import { pickRecordingMime, webmPlaybackSafe } from "../lib/video/postprocess";
 import { DurableRecording } from "../lib/video/durableRecording";
 import { saveRecording } from "../lib/video/saveRecording";
 import {
@@ -1254,8 +1259,17 @@ export default function CameraView({ active }: { active: boolean }) {
     let burnH = 0;
     // what this browser's own test said about recording a canvas
     // (lib/video/canvasRecordProbe.ts): "raw" — it records black — means
-    // the plain camera stream, without the card burned in
-    const canvasMode = canvasRecordMode();
+    // the plain camera stream, without the card burned in. On iOS, await
+    // the probe (or default raw) so we never burn a black canvas while
+    // the test is still pending.
+    let canvasMode = canvasRecordMode();
+    if (!canvasMode && liveVideo?.videoWidth && isIosWebKit()) {
+      canvasMode =
+        (await probeCanvasRecording(liveVideo)) ??
+        effectiveCanvasRecordMode();
+    } else {
+      canvasMode = effectiveCanvasRecordMode();
+    }
     if (canvasMode === "raw" && !rawToldRef.current) {
       rawToldRef.current = true;
       showToast("This browser records blank video with the card drawn in, so this records the plain camera — the card's details stay with it in the app");
@@ -1493,9 +1507,20 @@ export default function CameraView({ active }: { active: boolean }) {
       );
     } catch {
       // some devices accept the mp4 type probe but fail with this track
-      // combination — fall back to webm
-      mimeType = "video/webm";
-      rec = new MediaRecorder(recStream, { mimeType, ...recOpts });
+      // combination — fall back to webm only where <video> can play it
+      if (!webmPlaybackSafe()) {
+        try {
+          mimeType = "video/mp4";
+          rec = new MediaRecorder(recStream, { mimeType, ...recOpts });
+        } catch {
+          stopComposite?.();
+          showToast("This browser can't record video in a format it can play back");
+          return;
+        }
+      } else {
+        mimeType = "video/webm";
+        rec = new MediaRecorder(recStream, { mimeType, ...recOpts });
+      }
     }
     // Chunks go to storage as they arrive, never into memory: a long
     // recording held in memory until Stop is what the app used to lose
@@ -1509,7 +1534,7 @@ export default function CameraView({ active }: { active: boolean }) {
     try {
       durable = await DurableRecording.begin({
         id: newId(),
-        mimeType: mimeType || "video/webm",
+        mimeType: mimeType || "video/mp4",
         startedAt,
         lastChunkAt: startedAt,
         chunks: 0,
@@ -1540,7 +1565,7 @@ export default function CameraView({ active }: { active: boolean }) {
         try {
           const raw = session
             ? await session.assemble()
-            : new Blob(memoryOnly, { type: mimeType || "video/webm" });
+            : new Blob(memoryOnly, { type: mimeType || "video/mp4" });
           memoryOnly.length = 0;
           const s = camera.track?.getSettings();
           const live = videoRef.current;

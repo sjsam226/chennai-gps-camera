@@ -1,0 +1,39 @@
+---
+description: GPS Cam product vision, scope, and deferred work (PRD)
+alwaysApply: true
+---
+
+# GPS Cam PRD (product)
+
+## Idea
+**GPS Cam** (repo: `chennai-gps-camera`) is a **privacy-first, location-stamped camera** for civic reporting and field proof. Open it, tap shutter, get a full-resolution photo with a customizable address/jurisdiction card burned into the pixels, plus **true GPS EXIF** — resolved **on-device**, offline where packs cover.
+
+## Primary goals
+- Instant shutter: capture path never waits on the network.
+- Honest civic metadata: ward/zone/police from boundary packs only — omit, never invent.
+- On-device privacy: no accounts, no telemetry, no photo/location upload to the host.
+- Works as installable **PWA**, **Android APK** (Capacitor), and **Docker** static self-host.
+
+## In scope
+- React 19 + Vite + Zustand SPA under `app/`; hash router (`nav.ts`).
+- Photo + video capture with watermark overlay; gallery (IndexedDB); annotate/redact editors.
+- Offline jurisdiction packs (TN + major metros + OTA pack index); DIGIPIN; optional reverse geocode / Google map upgrade (user-controlled).
+- Watermark presets: `detailed` | `compact` | `minimal` | `chennai`; per-field toggles; branding-free default.
+- Optional on-device face blur / plate OCR (opt-in ML assets).
+
+## Out of scope / deferred
+- Backend accounts, sync, analytics, or cloud photo storage.
+- Treating the static host as anything but a file server.
+- Branding / ads on the burned card.
+- Making capture wait for geocode, pack download, or map tiles.
+
+## Surfaces
+| Surface | Notes |
+|---------|--------|
+| PWA | https://cam.reclaimchennai.city — SW auto-update (web only) |
+| Android | Capacitor id `city.reclaimchennai.cam`; native geocoder + gallery save |
+| Docker | Static Caddy image; `compose.selfhost.yml` |
+
+## Naming
+- Product: **GPS Cam**. Repo/folder may still say `chennai-gps-camera`.
+- Card fields: address, DIGIPIN, ward/zone, L&O / traffic stations — government geography on the stamp, not a citizen “rate ladder.”

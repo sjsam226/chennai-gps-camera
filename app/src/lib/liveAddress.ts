@@ -10,8 +10,8 @@
  *
  * Speed comes from consecutive fixes rather than `coords.speed`, which
  * Android frequently reports as null and which is meaningless when the
- * fix is coarse. Never faster than MIN_GAP_MS, so a car on a motorway
- * cannot turn this into a request loop.
+ * fix is coarse. Never faster than WEB_GAP_MS / PHONE_GAP_MS, so a car
+ * on a motorway cannot turn this into a request loop.
  */
 import { useLiveStore } from "../store";
 import { useSettingsStore } from "../store";
@@ -19,8 +19,9 @@ import { reverseGeocode } from "./geocode";
 import { fixIsFromBeforeResume } from "./location";
 import { isNativeApp } from "./native";
 
-/** Floor on request rate, whatever the speed. */
-const MIN_GAP_MS = 6_000;
+/** Web/Safari: closer to the phone-geocoder pace so the street line
+ *  tracks lat/lng instead of lagging a block behind. */
+const WEB_GAP_MS = 3_500;
 /** Ceiling: refresh at least this often even standing still, so a stale
  *  address does not follow the user around all afternoon. */
 const MAX_GAP_MS = 180_000;
@@ -34,6 +35,9 @@ const STILL_METERS = 25;
  * nothing, and the cache answers a spot already asked about.
  */
 const WALK_TRIGGER_M = 40;
+/** Drop a displayed address once the fix has walked this far from where
+ *  it was resolved — better a blank street line than the previous road. */
+const STALE_CLEAR_M = 40;
 /**
  * With the phone's own geocoder (the app, geocoder "auto" or "system"):
  * look again every STILL_METERS moved, at most this often.
@@ -75,7 +79,8 @@ function moved(a: { lat: number; lng: number }, b: { lat: number; lng: number })
 
 async function maybeGeocode(): Promise<void> {
   if (inFlight || !navigator.onLine) return;
-  const { fix } = useLiveStore.getState();
+  const live = useLiveStore.getState();
+  const { fix } = live;
   const { settings } = useSettingsStore.getState();
   if (!fix || settings.geocoder === "off") return;
   // the held fix is where the phone was before the screen went off; the
@@ -104,6 +109,17 @@ async function maybeGeocode(): Promise<void> {
     lastFix = { lat: fix.lat, lng: fix.lng, t: now };
   }
 
+  // Lat/lng already moved on; clear a street line resolved far away so
+  // the card does not keep naming the previous road (common on Safari
+  // where Nominatim refreshes slower than the GPS fix).
+  if (
+    live.address &&
+    live.addressFor &&
+    moved(live.addressFor, fix) > STALE_CLEAR_M
+  ) {
+    useLiveStore.getState().setAddress(undefined, undefined, null);
+  }
+
   if (!langChanged && !resumed) {
     const gone = lastPos ? moved(lastPos, fix) : Infinity;
     const since = now - lastAt;
@@ -113,10 +129,12 @@ async function maybeGeocode(): Promise<void> {
     const phone = isNativeApp() && (settings.geocoder === "auto" || settings.geocoder === "system");
     const trigger = phone
       ? STILL_METERS
-      : speed < 1.2 ? WALK_TRIGGER_M : Math.min(WALK_TRIGGER_M + speed * 30, 500);
+      : speed < 1.2
+        ? STILL_METERS
+        : Math.min(WALK_TRIGGER_M + speed * 20, 300);
     const moving = gone >= STILL_METERS;
     const haveAddress = !!useLiveStore.getState().address;
-    if (since < (phone ? PHONE_GAP_MS : MIN_GAP_MS)) return;
+    if (since < (phone ? PHONE_GAP_MS : WEB_GAP_MS)) return;
     // A phone on a desk has nothing new to say. The periodic refresh is
     // only there to fill a gap — once an address is in hand, standing
     // still costs no requests at all.

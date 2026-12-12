@@ -10,11 +10,20 @@ import { loadGeodataFor } from "./geo/geodata";
 import { lookup, type LookupResult } from "./geo/lookup";
 import { useLiveStore } from "../store";
 import { isNativeApp, nativeMockLocation } from "./native";
+import { isIosWebKit } from "./orientation";
 import type { Fix } from "../types";
 
 const RELOOKUP_MIN_METERS = 8;
 /** Once a real GPS fix lands, coarse fixes stay ignored this long. */
 const FINE_FRESH_MS = 10_000;
+/**
+ * Drop positions whose measurement time is older than this vs wall clock.
+ * `maximumAge: 0` is a request, not a guarantee — WebKit especially can
+ * still hand a cached Wi‑Fi/cell fix that looks "fresh" as a callback.
+ */
+const FIX_MAX_AGE_MS = 8_000;
+/** Coarse (network) fixes worse than this never replace GPS. */
+const COARSE_MAX_ACC_M = 50;
 
 /**
  * How well a point must be known before it can name a place.
@@ -63,6 +72,8 @@ function metersBetween(a: { lat: number; lng: number }, b: { lat: number; lng: n
 }
 
 async function onFix(pos: GeolocationPosition): Promise<void> {
+  // Reject stale measurements even when the OS delivered them now.
+  if (Date.now() - pos.timestamp > FIX_MAX_AGE_MS) return;
   const fix: Fix = {
     lat: pos.coords.latitude,
     lng: pos.coords.longitude,
@@ -80,9 +91,11 @@ async function onFix(pos: GeolocationPosition): Promise<void> {
    *
    * The viewfinder badge is the only warning a user gets before pressing
    * the shutter, so it must not go green on a cell-tower estimate.
+   * Missing accuracy is treated as approximate — Safari sometimes omits it
+   * on fused fixes that are still tens of metres off.
    */
   store.setGpsStatus(
-    fix.accuracy != null && fix.accuracy > ATTRIBUTABLE_M ? "approximate" : "ok"
+    fix.accuracy == null || fix.accuracy > ATTRIBUTABLE_M ? "approximate" : "ok"
   );
 
   if (
@@ -261,40 +274,49 @@ export function startLocation(): void {
   // network/fused provider (WiFi + cell), which answers in a second or
   // two indoors where GPS can take minutes. Its fixes carry an honest
   // ±accuracy and step aside whenever real GPS is fresh.
-  coarseWatchId = navigator.geolocation.watchPosition(
-    (pos) => {
-      if (Date.now() - lastFineAt < FINE_FRESH_MS) return;
-      /**
-       * A coarse fix may only take over when it is genuinely better than
-       * what we already hold.
-       *
-       * It used to take over on age alone: ten seconds without GPS and a
-       * cell-tower estimate became THE fix, silently, reported as "ok".
-       * Riding through a city that happens constantly — under a flyover,
-       * between tall buildings, in a station — and the result is not a
-       * vaguer photo but a wrong one, because the ward, zone and police
-       * station are all derived from the fix. A point half a kilometre
-       * away lands in the next ward and names the next station, and every
-       * part of the card agrees with every other part, so nothing looks
-       * amiss.
-       *
-       * So compare expected error: what this coarse fix admits to,
-       * against how far the last good fix could have drifted since.
-       */
-      const acc = pos.coords.accuracy ?? Infinity;
-      const lastGood = lastFineFix;
-      if (lastGood) {
-        const staleS = Math.max(0, (Date.now() - lastGood.t) / 1000);
-        const drifted = (lastGood.accuracy ?? 0) + staleS * DRIFT_M_PER_S;
-        if (acc >= drifted) return; // the old GPS fix is still the better guess
-      }
-      void onFix(pos);
-    },
-    () => {
-      // coarse provider unavailable — the GPS watch still stands
-    },
-    { enableHighAccuracy: false, maximumAge: 30_000, timeout: 15_000 }
-  );
+  //
+  // Safari / iOS WebKit: skip this watch. CoreLocation's fused/Wi‑Fi
+  // positions often report optimistic accuracy while sitting tens of
+  // metres off — that is the "coords slightly wrong" report. Prefer
+  // waiting on the high-accuracy watch instead of stamping a fused guess.
+  if (!isIosWebKit()) {
+    coarseWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (Date.now() - lastFineAt < FINE_FRESH_MS) return;
+        if (Date.now() - pos.timestamp > FIX_MAX_AGE_MS) return;
+        /**
+         * A coarse fix may only take over when it is genuinely better than
+         * what we already hold.
+         *
+         * It used to take over on age alone: ten seconds without GPS and a
+         * cell-tower estimate became THE fix, silently, reported as "ok".
+         * Riding through a city that happens constantly — under a flyover,
+         * between tall buildings, in a station — and the result is not a
+         * vaguer photo but a wrong one, because the ward, zone and police
+         * station are all derived from the fix. A point half a kilometre
+         * away lands in the next ward and names the next station, and every
+         * part of the card agrees with every other part, so nothing looks
+         * amiss.
+         *
+         * So compare expected error: what this coarse fix admits to,
+         * against how far the last good fix could have drifted since.
+         */
+        const acc = pos.coords.accuracy ?? Infinity;
+        if (acc > COARSE_MAX_ACC_M) return;
+        const lastGood = lastFineFix;
+        if (lastGood) {
+          const staleS = Math.max(0, (Date.now() - lastGood.t) / 1000);
+          const drifted = (lastGood.accuracy ?? 0) + staleS * DRIFT_M_PER_S;
+          if (acc >= drifted) return; // the old GPS fix is still the better guess
+        }
+        void onFix(pos);
+      },
+      () => {
+        // coarse provider unavailable — the GPS watch still stands
+      },
+      { enableHighAccuracy: false, maximumAge: 5_000, timeout: 15_000 }
+    );
+  }
 
   window.clearInterval(watchdog);
   watchdog = window.setInterval(reviveIfStalled, 10_000);

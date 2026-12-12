@@ -71,14 +71,15 @@ import { latLngToDigipin } from "./geo/digipin";
 import { detectFaces } from "./detect/faces";
 import { makeMosaic, blocksFor } from "./editor/shapes";
 
-/** Live address is only baked in if it was resolved near the capture point. */
-const ADDRESS_REUSE_METERS = 150;
+/**
+ * Live address is only baked in if it was resolved near the capture point.
+ * Was 150 m — a street or two — so Safari/Nominatim kept the previous
+ * road on the card while lat/lng already showed the new spot.
+ */
+const ADDRESS_REUSE_METERS = 40;
 /**
  * Nearer than this, the viewfinder's address is this photo's address.
- * Further, the queue looks up the photo's own spot. 150 m is a street or
- * two, and the user saw it: the same address carried across a whole
- * walk. The viewfinder refreshes by distance travelled, so it lags behind
- * someone walking.
+ * Further, the queue looks up the photo's own spot.
  */
 const ADDRESS_EXACT_METERS = 30;
 /** How long a photo's save waits for its own address before the backfill
@@ -367,6 +368,39 @@ export async function grabFrame(): Promise<{
   }
 
   const frame = await camera.captureFrame();
+  // Sensor stills (esp. zoomed takePhoto on iOS) can lag the shutter by up
+  // to ~1 s. Refresh the stamped fix from the live store if a newer
+  // measurement arrived while the frame was being taken — same place the
+  // pixels came from, not where the finger was a second earlier.
+  {
+    const nowFix = useLiveStore.getState().fix;
+    if (
+      nowFix &&
+      (!data.fix || nowFix.timestamp >= (data.fix.timestamp ?? 0))
+    ) {
+      const newer = collectWatermarkData();
+      data.fix = newer.fix;
+      data.jurisdiction = newer.jurisdiction;
+      data.station = newer.station;
+      data.digipin = newer.digipin;
+      // Keep shutter-time address unless the live one is bound to this fix
+      if (newer.address && newer.addressChosen) {
+        data.address = newer.address;
+        data.locality = newer.locality;
+        data.addressChosen = newer.addressChosen;
+      } else if (
+        newer.address &&
+        useLiveStore.getState().addressFor &&
+        newer.fix &&
+        nearEnough(useLiveStore.getState().addressFor!, newer.fix)
+      ) {
+        data.address = newer.address;
+        data.locality = newer.locality;
+      }
+      data.mockLocation = newer.mockLocation;
+      data.noFix = newer.noFix;
+    }
+  }
   const w = frame.width;
   const h = frame.height;
 
@@ -393,9 +427,18 @@ export async function grabFrame(): Promise<{
   const uiQ = held === 90 ? -1 : held === -90 ? 1 : 0;
   const q = (((uprightQ + uiQ) % 4) + 4) % 4; // 0..3 clockwise quarter turns
 
+  // Digital zoom: crop the centre WITHOUT stretching back to the full
+  // frame size. Upscaling a 1/z crop to full preview resolution is what
+  // made Safari/iOS zoomed shots look soft vs the stock Camera app.
+  const dz = Math.max(1, camera.captureZoom);
+  const srcW = w / dz;
+  const srcH = h / dz;
+  const sx = (w - srcW) / 2;
+  const sy = (h - srcH) / 2;
+
   const swap = q === 1 || q === 3;
-  const outW = swap ? h : w;
-  const outH = swap ? w : h;
+  const outW = Math.max(2, Math.round((swap ? srcH : srcW) / 2) * 2);
+  const outH = Math.max(2, Math.round((swap ? srcW : srcH) / 2) * 2);
 
   const outCanvas = document.createElement("canvas");
   outCanvas.width = outW;
@@ -410,20 +453,13 @@ export async function grabFrame(): Promise<{
   // rotation about the output centre
   ctx.translate(outW / 2, outH / 2);
   ctx.rotate((q * Math.PI) / 2);
-  ctx.translate(-w / 2, -h / 2);
+  ctx.translate(-srcW / 2, -srcH / 2);
   const mirror = camera.facing === "user" && settings.mirrorFrontPhoto;
   if (mirror) {
-    ctx.translate(w, 0);
+    ctx.translate(srcW, 0);
     ctx.scale(-1, 1);
   }
-  const dz = camera.captureZoom;
-  if (dz > 1) {
-    const cw = w / dz;
-    const ch = h / dz;
-    ctx.drawImage(frame, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, w, h);
-  } else {
-    ctx.drawImage(frame, 0, 0);
-  }
+  ctx.drawImage(frame, sx, sy, srcW, srcH, 0, 0, srcW, srcH);
   ctx.restore();
   frame.close();
   // CRITICAL: the watermark and face blur draw on this same context next —

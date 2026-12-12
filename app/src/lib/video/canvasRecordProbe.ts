@@ -30,11 +30,13 @@
  * The answer is kept per browser version (localStorage), so the test
  * runs once, not on every visit.
  */
+import { isIosWebKit } from "../orientation";
 import { pickRecordingMime } from "./postprocess";
 
 export type CanvasRecordMode = "offdom" | "dom" | "raw";
 
-const KEY = "gpscam-canvas-rec-v1";
+/** Bumped when the default policy for unknown/iOS results changes. */
+const KEY = "gpscam-canvas-rec-v2";
 
 function storedFor(): CanvasRecordMode | null {
   try {
@@ -62,6 +64,16 @@ let running: Promise<CanvasRecordMode | null> | null = null;
 export function canvasRecordMode(): CanvasRecordMode | null {
   known ??= storedFor();
   return known;
+}
+
+/**
+ * Mode to use for the next recording. On iOS WebKit, unknown → `raw`
+ * (plain camera): waiting for the probe or treating "inconclusive" as
+ * "burn the card" is what produced black videos with fine thumbnails.
+ * Elsewhere, unknown keeps the historical composited-canvas path.
+ */
+export function effectiveCanvasRecordMode(): CanvasRecordMode {
+  return canvasRecordMode() ?? (isIosWebKit() ? "raw" : "offdom");
 }
 
 /** Keep a canvas in the document without showing it or taking touches. */
@@ -179,8 +191,8 @@ async function markerVisible(blob: Blob): Promise<boolean | null> {
 
 /**
  * Find out, once, how this browser can record a canvas. Resolves to the
- * mode to use, or null when the test could not tell (then the recording
- * runs as it always has).
+ * mode to use. On iOS, an inconclusive probe settles on `raw` so we do
+ * not keep writing black canvas recordings.
  */
 export function probeCanvasRecording(live: HTMLVideoElement): Promise<CanvasRecordMode | null> {
   const have = canvasRecordMode();
@@ -189,17 +201,32 @@ export function probeCanvasRecording(live: HTMLVideoElement): Promise<CanvasReco
     typeof MediaRecorder === "undefined" ||
     typeof HTMLCanvasElement.prototype.captureStream !== "function"
   ) {
+    if (isIosWebKit()) {
+      known = "raw";
+      store("raw");
+      return Promise.resolve("raw");
+    }
     return Promise.resolve(null);
   }
   running ??= (async () => {
+    const ios = isIosWebKit();
     const off = await trial(live, false);
-    if (off === null) return null;
+    if (off === null) {
+      if (!ios) return null;
+      known = "raw";
+      store("raw");
+      return "raw";
+    }
     let mode: CanvasRecordMode;
     if (off) mode = "offdom";
     else {
       const dom = await trial(live, true);
-      if (dom === null) return null;
-      mode = dom ? "dom" : "raw";
+      if (dom === null) {
+        if (!ios) return null;
+        mode = "raw";
+      } else {
+        mode = dom ? "dom" : "raw";
+      }
     }
     known = mode;
     store(mode);

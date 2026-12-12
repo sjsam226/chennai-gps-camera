@@ -1,0 +1,34 @@
+---
+description: GPS Cam UX and visual invariants (design)
+alwaysApply: true
+---
+
+# GPS Cam design invariants
+
+## App shell
+- **Camera is home.** `CameraView` stays mounted across routes (`App.tsx`) so the stream stays warm.
+- Hash routes only (`nav.ts`) — no server SPA rewrites required.
+- Camera / editor chrome is dark; settings/gallery follow `data-theme` (`theme.ts`). Prefer existing CSS variables over new one-off palettes.
+
+## Capture UX
+- Shutter must feel instant: preview + queue; heavy work off the tap path.
+- Live card preview uses the **same** `renderWatermark` as the saved JPEG — one truth.
+- GPS honesty in UI: `gpsStatus` `ok` vs `approximate` vs missing fix; mock/spoof disclosed on the card.
+
+## Watermark card
+- Presets: `detailed` | `compact` | `minimal` | `chennai` (`watermark/presets.ts`, `chennaiSign.ts`).
+- Placement: top/bottom/corners via `WatermarkConfig.position` — no floating promo stickers on the photo.
+- **No product branding** forced onto output; brand field is user-toggleable and off by default for civic use.
+- Theme `auto` picks contrast from covered pixels (`contrast.ts`); never stamp unreadable tofu — fall back language/script when fonts missing (`signboard.ts`, `i18n/languages.ts`).
+- Social handles = edge strip with platform logos (`socialStrip.ts`), not a clutter of badges over the scene.
+- Mini-map: offline vector from pack when possible; Google static upgrade only if user enabled `onlineMapUpgrade`.
+
+## Gallery & editors
+- Originals stay intact: edits flatten onto a copy; raw blob kept for recomposite (`recompositePhoto`).
+- Photo map (`PhotoMapView`) is gallery geography — not a civic Explore product.
+- Editors (Konva): pen, highlighter, shapes, text, pixelate/face blur — Telegram-style handles; keep chrome consistent via `components/editor/`.
+
+## Native vs web
+- APK: system geocoder option, MediaStore gallery save, Android back via `gpscamBack`.
+- Do not register the PWA service worker on native (`main.tsx`).
+- Video pipeline stays browser/canvas-based even when stills use CameraX.

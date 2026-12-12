@@ -18,8 +18,16 @@ import { cachedAddress, rememberAddress } from "./geocache";
 import { currentPackId, loadGeodataFor } from "./geo/geodata";
 import { lookup } from "./geo/lookup";
 import { nativeReverseGeocode } from "./native";
-import { mappedApart, roadsNear } from "./geo/roads";
-import { NEAR_LOOK_M, onTheRoad, sameStreet, type GeoAnswer } from "./geo/streetLine";
+import { mappedApart, roadsNear, type RoadHere } from "./geo/roads";
+import { areaAt } from "./geo/places";
+import {
+  LANE_M,
+  NEAR_LOOK_M,
+  onTheRoad,
+  sameStreet,
+  type GeoAnswer,
+} from "./geo/streetLine";
+import { useLiveStore } from "../store";
 
 export interface GeocodeResult {
   address: string;
@@ -114,6 +122,35 @@ export function cleanAddress(address: string, state?: string): string {
   return joined;
 }
 
+/**
+ * Build a street line from Nominatim's structured fields.
+ *
+ * Raw `display_name` dumps the whole admin hierarchy (and often a
+ * neighbouring suburb) into the card. Structured parts keep house + road
+ * + area + city + PIN — closer to what Maps shows for the same point.
+ * We deliberately do NOT run the Google `onTheRoad` rewrite here: that
+ * path needs several building candidates, and with only one Nominatim
+ * answer + slightly-off GPS it was renaming the wrong parallel street
+ * for every browser.
+ */
+function nominatimLine(a: Record<string, string>, state: string, displayName: string): string {
+  const road =
+    a.road ?? a.pedestrian ?? a.path ?? a.residential ?? a.footway ?? a.cycleway;
+  const parts: string[] = [];
+  if (a.house_number && road) parts.push(`${a.house_number}, ${road}`);
+  else if (road) parts.push(road);
+  const area = cleanArea(
+    a.suburb ?? a.neighbourhood ?? a.quarter ?? a.city_district ?? a.hamlet
+  );
+  if (area) parts.push(area);
+  const city = a.city ?? a.town ?? a.village ?? a.municipality;
+  if (city && city !== area) parts.push(city);
+  if (a.state && a.state !== city) parts.push(a.state);
+  if (a.postcode) parts.push(a.postcode);
+  if (parts.length >= 2) return cleanAddress(parts.join(", "), state);
+  return cleanAddress(displayName, state);
+}
+
 async function nominatim(
   lat: number,
   lng: number,
@@ -121,7 +158,7 @@ async function nominatim(
 ): Promise<GeocodeResult | null> {
   const url =
     `https://nominatim.openstreetmap.org/reverse?format=jsonv2` +
-    `&lat=${lat}&lon=${lng}&zoom=17&addressdetails=1`;
+    `&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`;
   // ask for the card's language but keep English as the fallback rung, so
   // a place with no Tamil name still comes back named rather than blank
   const r = await fetch(url, {
@@ -135,8 +172,9 @@ async function nominatim(
   };
   if (!j.display_name) return null;
   const a = j.address ?? {};
+  const state = a.state ?? "Tamil Nadu";
   return {
-    address: cleanAddress(j.display_name, a.state ?? "Tamil Nadu"),
+    address: nominatimLine(a, state, j.display_name),
     locality: joinLocality(
       a.suburb ?? a.neighbourhood ?? a.quarter ?? a.city_district,
       a.city ?? a.town ?? a.village ?? a.municipality
@@ -144,6 +182,126 @@ async function nominatim(
     subLocality: cleanArea(a.suburb ?? a.neighbourhood ?? a.quarter ?? a.city_district),
     // OSM files the revenue taluk under county
     subAdminArea: a.county,
+    said: cleanAddress(j.display_name, state),
+  };
+}
+
+/** Offline place-layer title ("Kodambakkam, Chennai") — corrects geocoder
+ *  suburbs that are really zones / taluks / neighbours. Only when the
+ *  point is inside the place outline (or a few metres from its point) —
+ *  with slightly-off GPS, a distant "nearest" place titles the wrong area. */
+async function ourLocality(
+  lat: number,
+  lng: number,
+  lang: string
+): Promise<string | undefined> {
+  try {
+    const pack = await loadGeodataFor(lat, lng);
+    if (!pack) return undefined;
+    const place = areaAt(pack, lat, lng);
+    if (!place) return undefined;
+    if (!place.inside && place.distance > 60) return undefined;
+    const name = place.local?.[lang] ?? place.name;
+    const city = lookup(pack, lat, lng).jurisdiction.city;
+    return joinLocality(name, city);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Photon (Komoot) — OSM-based reverse geocoder, often better street ranking
+ * than Nominatim for the same data. No API key. Web fallback before Nominatim.
+ */
+async function photon(
+  lat: number,
+  lng: number,
+  lang: string
+): Promise<GeocodeResult | null> {
+  const langParam = lang === "en" ? "en" : lang;
+  const url =
+    `https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}` +
+    `&lang=${encodeURIComponent(langParam)}`;
+  const r = await fetch(url, { signal: AbortSignal.timeout(LOOKUP_MS) });
+  if (!r.ok) return null;
+  const j = (await r.json()) as {
+    features?: {
+      properties?: {
+        name?: string;
+        street?: string;
+        housenumber?: string;
+        district?: string;
+        suburb?: string;
+        city?: string;
+        town?: string;
+        village?: string;
+        state?: string;
+        postcode?: string;
+        country?: string;
+      };
+    }[];
+  };
+  const p = j.features?.[0]?.properties;
+  if (!p) return null;
+  const state = p.state ?? "Tamil Nadu";
+  const road = p.street ?? p.name;
+  const parts: string[] = [];
+  if (p.housenumber && road) parts.push(`${p.housenumber}, ${road}`);
+  else if (road) parts.push(road);
+  const area = cleanArea(p.suburb ?? p.district);
+  if (area) parts.push(area);
+  const city = p.city ?? p.town ?? p.village;
+  if (city && city !== area) parts.push(city);
+  if (p.state && p.state !== city) parts.push(p.state);
+  if (p.postcode) parts.push(p.postcode);
+  if (parts.length < 2) return null;
+  return {
+    address: cleanAddress(parts.join(", "), state),
+    locality: joinLocality(area, city),
+    subLocality: area,
+  };
+}
+
+/**
+ * When GPS is tight and the point sits on a mapped road centreline,
+ * prefer that road name over a web geocoder's neighbouring cross-street.
+ * Gated hard: loose accuracy or >LANE_M from the road → leave the
+ * geocoder alone (earlier looser rewrites made every browser wrong).
+ */
+async function snapStreetToPack(
+  lat: number,
+  lng: number,
+  lang: string,
+  raw: GeocodeResult
+): Promise<GeocodeResult> {
+  const acc = useLiveStore.getState().fix?.accuracy;
+  if (acc != null && acc > 25) return raw;
+  let nearest: RoadHere | undefined;
+  try {
+    nearest = (await roadsNear(lat, lng, lang, 15))[0];
+  } catch {
+    return raw;
+  }
+  if (!nearest || nearest.meters > LANE_M) return raw;
+  const name = lang === "en" ? nearest.name : nearest.localName ?? nearest.name;
+  if (!name) return raw;
+  const firstSeg = raw.address.split(",")[0]?.trim() ?? "";
+  // Already names this road (or an alias) — keep house number / geocoder text
+  if (sameStreet(firstSeg, nearest.name)) return raw;
+  if (nearest.aliases?.some((a) => sameStreet(firstSeg, a))) return raw;
+  // Geocoder's first segment looks like "12, Some St" — keep the number
+  const num = firstSeg.match(/^(\d[\w/-]*)\s*,\s*(.+)$/);
+  const streetBit = num ? num[2] : firstSeg;
+  if (sameStreet(streetBit, nearest.name)) return raw;
+  const rest = raw.address.split(/,\s*/).slice(1);
+  const line = num
+    ? [num[1], name, ...rest].join(", ")
+    : [name, ...rest].join(", ");
+  return {
+    ...raw,
+    address: cleanAddress(line, rest[rest.length - 1]),
+    why: `on ${nearest.name} (${nearest.meters.toFixed(0)} m); web geocoder said ${streetBit}`,
+    said: raw.address,
   };
 }
 
@@ -387,12 +545,20 @@ export async function reverseGeocode(
   // so an entry that disagrees with our own data would otherwise outlive
   // every fix for the length of its TTL.
   if (remembered?.address) {
-    const hit = { address: remembered.address, locality: remembered.locality };
+    const placeTitle = await ourLocality(lat, lng, lang);
+    const hit = {
+      address: remembered.address,
+      // Prefer offline neighbourhood over a cached geocoder suburb
+      locality: placeTitle ?? remembered.locality,
+    };
     if (!civicNames || corroborated(hit, truth)) {
       lastDiag = {
         at: Date.now(), lat, lng, truth, provider: "cache",
         corroborated: true, address: hit.address, locality: hit.locality,
         localitySuppressed: false,
+        refinements: placeTitle && placeTitle !== remembered.locality
+          ? [`title from place layer: ${placeTitle}`]
+          : undefined,
       };
       return hit;
     }
@@ -407,22 +573,29 @@ export async function reverseGeocode(
    */
   const settle = async (
     provider: string,
-    raw: GeocodeResult | null
+    rawIn: GeocodeResult | null
   ): Promise<GeocodeResult | null> => {
-    // The geocoder's answer, as it gave it. On the phone that is Android's
-    // own geocoder (Google's address for the spot), which is what every
-    // other camera app prints. Layers of correction on top of it — a
-    // street vote, an OpenStreetMap tie-break, renaming areas from our own
-    // place data — each fixed one place and broke another (v1.47–v1.50:
-    // Adambakkam stamped on Velachery, a Vidya Path house on 128 Sector
-    // 11-A). Ward, zone and police come from our boundary maps, not from
-    // here, and are unaffected.
+    // Street: optional tight snap to offline road pack (≤8 m + good GPS).
+    // Title: offline place layer only when inside / very near the place.
+    let raw = rawIn;
     const refinements: string[] = raw?.why ? [raw.why] : [];
-    const r = raw ? { address: raw.address, locality: raw.locality } : null;
+    if (raw && provider !== "system") {
+      const snapped = await snapStreetToPack(lat, lng, lang, raw);
+      if (snapped.why && snapped.why !== raw.why) {
+        refinements.push(snapped.why);
+        raw = snapped;
+      }
+    }
+    const placeTitle = await ourLocality(lat, lng, lang);
+    let locality = raw?.locality;
+    if (placeTitle) {
+      if (locality && locality !== placeTitle) {
+        refinements.push(`title ${locality} → place layer ${placeTitle}`);
+      }
+      locality = placeTitle;
+    }
+    const r = raw ? { address: raw.address, locality } : null;
     const ok = corroborated(r, truth);
-    // With civic-body names off, the geocoder's answer stands as given —
-    // corroboration is still MEASURED, so Diagnostics can still show
-    // whether our own data agreed, but it no longer overrides the title.
     const suppress =
       civicNames && !!(r && !ok && truth.length > 0);
     lastDiag = {
@@ -433,9 +606,11 @@ export async function reverseGeocode(
       provider,
       corroborated: ok,
       address: r?.address,
-      locality: r?.locality,
+      locality: suppress ? undefined : r?.locality,
       localitySuppressed: suppress,
-      geocoderSaid: raw ? { address: raw.said ?? raw.address, locality: raw.locality } : undefined,
+      geocoderSaid: rawIn
+        ? { address: rawIn.said ?? rawIn.address, locality: rawIn.locality }
+        : undefined,
       refinements,
     };
     return remember(lat, lng, cacheLang, suppress ? { address: r!.address } : r);
@@ -513,13 +688,11 @@ export async function reverseGeocode(
       return settle("nominatim", await nominatim(lat, lng, lang));
 
     /**
-     * auto: system → google (keyed) → mappls (keyed) → nominatim.
+     * auto: system → google (keyed) → mappls (keyed) → photon → nominatim.
      *
-     * Each answer is checked against our own offline jurisdiction before
-     * it is accepted. An uncorroborated answer does not stop the chain —
-     * it is kept as the fallback and the next provider gets a turn — so
-     * this can only ever improve on the old "first non-null wins", never
-     * leave a capture with no address.
+     * Photon before Nominatim on the web: same OSM data, better street
+     * ranking for many Indian cities (no key). Each answer is checked
+     * against our own offline jurisdiction before it is accepted.
      */
     // a holder, not a plain `let`: the assignment happens inside consider(),
     // and TypeScript cannot see through the closure to know it was written
@@ -571,6 +744,8 @@ export async function reverseGeocode(
         );
         if (m0) return settle("mappls", m0);
       }
+      const p0 = await consider(() => photon(lat, lng, lang), true);
+      if (p0) return settle("photon", p0);
       const n0 = await consider(() => nominatim(lat, lng, lang), true);
       return settle("nominatim", n0);
     }
@@ -585,6 +760,8 @@ export async function reverseGeocode(
       const m = await consider(() => mappls(lat, lng, settings.mapplsApiKey));
       if (m) return settle("mappls", m);
     }
+    const p = await consider(() => photon(lat, lng, lang));
+    if (p) return settle("photon", p);
     const n = await consider(() => nominatim(lat, lng, lang));
     if (n) return settle("nominatim", n);
     /**

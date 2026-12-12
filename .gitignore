@@ -9,6 +9,8 @@ CLAUDE.md
 # dependencies & build output
 node_modules/
 app/dist/
+app/*.tsbuildinfo
+*.tsbuildinfo
 
 # production releases on the hosting server
 deploy/
@@ -18,9 +20,68 @@ app/android/app/build/
 app/android/build/
 app/android/.gradle/
 app/android/local.properties
+app/android/app/.cxx/
+app/android/capacitor-cordova-android-plugins/build/
+app/android/capacitor-cordova-android-plugins/.gradle/
 
-# local environment & junk
+# local HTTPS certs (generate with npm run gen:cert — never commit keys)
+# Parent dir must stay un-ignored so README can be force-included.
+/.certs/
+/app/.certs/*
+!/app/.certs/README.md
+*.pem
+*.key
+*.p12
+*.pfx
+!app/scripts/**/*.example
+
+# local environment & secrets
 .env
 .env.*
-.DS_Store
+!.env.example
+!.env.*.example
+credentials.json
+*-credentials.json
+
+# logs & temp
 *.log
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.tmp/
+tmp/
+temp/
+.cache/
+
+# test / coverage
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+playwright/.cache/
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+
+# editors / local IDE
+.idea/
+.history/
+*.swp
+*.swo
+*~
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# hosting / local deploy state
+.vercel/
+.railway/
+.fly/
+.netlify/
+.wrangler/

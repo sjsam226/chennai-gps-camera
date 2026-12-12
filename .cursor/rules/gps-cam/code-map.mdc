@@ -1,0 +1,63 @@
+---
+description: GPS Cam code map — where to look (pointers only)
+alwaysApply: true
+---
+
+# GPS Cam code map
+
+Prefer grepping these paths over inventing locations.
+
+## App shell
+- `app/src/main.tsx` — boot, hydrate settings, location, SW (web), queues
+- `app/src/App.tsx` — route → view; **CameraView always mounted**
+- `app/src/nav.ts` — hash routes + `appBack()`
+- `app/src/store.ts` — `useLiveStore` + `useSettingsStore` (Zustand)
+- `app/src/types.ts` — Fix, Jurisdiction, Watermark*, media records, settings
+- `app/src/index.css` — themes / camera chrome
+- `app/capacitor.config.ts` — `city.reclaimchennai.cam`, `webDir: dist`
+
+## Capture & camera
+- `app/src/lib/capture.ts` — `grabFrame`, `processCapture`, `collectWatermarkData`, `recompositePhoto`
+- `app/src/lib/captureQueue.ts` — serial persist queue
+- `app/src/lib/camera.ts` — web camera singleton
+- `app/src/lib/camera-native.ts` / `nativeCamera.ts` — CameraX stills
+- `app/src/lib/location.ts` — watchPosition, accuracy gate
+- `app/src/lib/backfill.ts` / `lateFix.ts` / `downloadQueue.ts` — post-capture upgrades
+- `app/src/components/CameraView.tsx` — shutter UI
+
+## Geo & packs
+- `app/src/lib/geo/geodata.ts` — pack index + load + `loadedPackFor`
+- `app/src/lib/geo/lookup.ts` — pure polygon lookup
+- `app/src/lib/geo/digipin.ts` / `places.ts` / `rail.ts` / `roads.ts` / `format.ts`
+- `app/src/lib/geocode.ts` / `liveAddress.ts` / `geocache.ts`
+- `app/src/lib/geo/addressPins.ts`
+- `app/public/data/packs/` — `index.json` + region JSON (+ roads tiles)
+- `app/scripts/build-packs.mjs` — regenerate packs
+
+## Watermark
+- `app/src/lib/watermark/render.ts` — **single** renderer
+- `app/src/lib/watermark/presets.ts` / `chennaiSign.ts` / `signboard.ts`
+- `app/src/lib/watermark/minimap.ts` / `qr.ts` / `socialStrip.ts` / `contrast.ts` / `crests.ts`
+- `app/src/components/WatermarkEditorView.tsx`
+
+## Gallery / storage / media
+- `app/src/lib/db.ts` — IndexedDB media/blobs/kv
+- `app/src/lib/exif.ts` — GPS EXIF + honesty fields
+- `app/src/components/GalleryView.tsx` / `MediaDetailView.tsx` / `PhotoMapView.tsx`
+- `app/src/lib/share.ts` / `shareMany.ts` / `backup.ts`
+
+## Video & editors
+- `app/src/lib/video/*` — record, durable save, export, remux, recover
+- `app/src/components/PhotoEditorView.tsx` / `VideoEditorView.tsx` / `editor/`
+- `app/src/lib/detect/faces.ts` / `plates.ts` — opt-in on-device ML
+
+## Native bridge
+- `app/src/lib/native.ts` — Capacitor façade (no-op on web)
+- `app/android/.../NativeBridgePlugin.java` / `NativeCameraPlugin.java`
+
+## Settings / about / deploy
+- `app/src/components/SettingsView.tsx` / `AboutView.tsx` / `ReportView.tsx`
+- Root `Dockerfile`, `compose.selfhost.yml`, `deploy.sh`, `docs/play-store/`
+
+## Checks
+- `app/scripts/check-*.mjs`, `smoke.mjs` — contract tests agents should prefer

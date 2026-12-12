@@ -1,0 +1,28 @@
+---
+description: Before planning or implementing, consult matching installed skills
+alwaysApply: true
+---
+
+# Skills-first workflow (GPS Cam)
+
+GPS Cam is a **client-only** privacy-first camera (PWA + Android + static Docker). Do not invent a backend.
+
+Before planning or writing code for a non-trivial task:
+
+1. Identify the intent (privacy, capture perf, geo/packs, UI, review, debug, PR, deploy).
+2. Consult the matching skill under `~/.agents/skills/` or `~/.cursor/skills-cursor/` **before** designing or coding.
+3. Prefer:
+
+| Intent | Skill(s) |
+|--------|----------|
+| Architecture / module seams | `codebase-design` |
+| Security / privacy change | `ecc-security-review`, `review-security`, `ecc-security-scan` |
+| Hard bug / shutter / location | `diagnosing-bugs` |
+| Code review of a diff | `code-review`, `review-bugbot` |
+| PR / merge readiness | `pr`, `autopilot` |
+| Tests | `tdd` + `app/scripts/check:*.mjs` |
+| Product scope / tradeoffs | `grilling` |
+| Deploy / static host | project `Dockerfile` + README; Cloudflare Workers skills only if touching edge hosting |
+
+4. Authority: running code + checks → `.cursor/rules/gps-cam/*` → `AGENTS.md` / `README.md`.
+5. Never weaken capture-path offline/fast or pack honesty for convenience.

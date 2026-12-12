@@ -55,8 +55,15 @@ interface Entry {
  *
  * v11: the other nine cities and Tamil Nadu have road maps too; a v10
  * entry there holds Google's nearest building as given.
+ *
+ * v12: Nominatim no longer rewrites streets via onTheRoad (that renamed
+ * the wrong parallel road when GPS was slightly off); titles prefer the
+ * offline place layer. Retire v11 entries that hold those mistakes.
+ *
+ * v13: Photon before Nominatim; road snap only within 8 m + accuracy ≤25 m;
+ * place titles only when inside/near the outline.
  */
-const KEY = "geocache-v11";
+const KEY = "geocache-v13";
 /**
  * ~11 m at 4 decimal places.
  *

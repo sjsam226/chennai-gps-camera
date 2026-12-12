@@ -180,12 +180,13 @@ try {
   const probe = (page) =>
     page.evaluate(async () => {
       const m = await import("/src/lib/video/canvasRecordProbe.ts");
+      localStorage.removeItem("gpscam-canvas-rec-v2");
       localStorage.removeItem("gpscam-canvas-rec-v1");
       // no camera needed: the test canvas carries its own marker
       const v = document.createElement("video");
       const t0 = performance.now();
       const mode = await m.probeCanvasRecording(v);
-      return { mode, ms: Math.round(performance.now() - t0), stored: localStorage.getItem("gpscam-canvas-rec-v1") };
+      return { mode, ms: Math.round(performance.now() - t0), stored: localStorage.getItem("gpscam-canvas-rec-v2") };
     });
   {
     const w = await wkPage();
@@ -224,7 +225,7 @@ try {
     // and the camera then records the plain stream rather than black
     const { ctx, page } = await openApp(null, () => {
       localStorage.setItem(
-        "gpscam-canvas-rec-v1",
+        "gpscam-canvas-rec-v2",
         JSON.stringify({ ua: navigator.userAgent, mode: "raw" })
       );
     });

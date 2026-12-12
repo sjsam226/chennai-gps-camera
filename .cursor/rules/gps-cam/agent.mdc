@@ -1,0 +1,41 @@
+---
+description: How Cursor agents should work on GPS Cam
+alwaysApply: true
+---
+
+# GPS Cam agent rules
+
+## Context authority
+1. Prefer **running code** + `app/scripts/check:*.mjs` / `smoke.mjs` over prose.
+2. Product/design/logic: `.cursor/rules/gps-cam/{prd,design,logic}.mdc`.
+3. File pointers: `.cursor/rules/gps-cam/code-map.mdc`.
+4. Overview links: root `AGENTS.md`, then `README.md` / `docs/`.
+
+When prose conflicts with code or these `.mdc` files, **follow code + `.mdc`**.
+
+## Changing contracts
+If you change capture-path guarantees, pack honesty, watermark single-renderer, privacy, or EXIF vs card rules — **update the matching `.mdc` in the same change**.
+
+## Skills first
+Before non-trivial work, consult matching skills (see `.cursor/rules/skills-first.mdc`): privacy/security, architecture, debug, PR, etc. This repo is client-only — do not invent a backend.
+
+## Model cost
+Follow `.cursor/rules/model-cost-efficiency.mdc`: default every chat/subagent to the **best value-for-money model among the affordable tier**. Higher-cost models need explicit user confirmation first.
+
+## Verification
+- Prefer targeted `npm run check:*` under `app/` for the surface you touched (e.g. `check:shutter`, `check:packs`, `check:location`, `check:map`).
+- `npm run smoke` for broader Playwright smoke when capture/UI contracts move.
+- `npm run build` before claiming ship-ready for release/deploy changes.
+
+## Hallucination guards
+- Do not add analytics, accounts, or server-side photo storage.
+- Do not make the shutter wait on network.
+- Do not invent ward/police from geocoder text.
+- Do not fork a second watermark renderer “just for preview.”
+- Do not claim cloud sync exists.
+- Pack coverage is finite — never claim “all of India” ward polygons.
+
+## Scope discipline
+- Stay on the surfaces the user asked for.
+- Prefer editing deep modules (`capture`, `geodata`/`lookup`, `watermark/render`, `db`) over scattering logic into views.
+- No drive-by refactors or unsolicited markdown beyond rules/AGENTS when asked for context setup.

@@ -1,0 +1,16 @@
+---
+description: App-level cost control. Every chat and subagent uses the best value-for-money model among the affordable ones.
+alwaysApply: true
+---
+
+# Cost-efficient models (always applied)
+
+This rule applies to every chat and every subagent in this workspace.
+
+1. **Pick best value for money, not the absolute cheapest.** Among the most affordable models in the available list, choose the one that gives the strongest quality for its price for the task at hand.
+2. **Higher-cost models need explicit approval.** Do not use a model that costs more than the affordable tier unless you state the model, why it is needed, and its cost impact, and the user confirms. Wait for confirmation before launching it.
+3. **Subagents follow the same rule.** When launching a `Task` subagent, choose from the affordable tier and state the model. Any higher-cost model needs the confirmation in rule 2.
+4. **Respect explicit user choices.** If the user names a model, use it. This rule covers defaults only.
+5. **Only use models from the available list.** Never guess a model slug.
+
+Note: this rule guides the agent. The model shown in the chat picker is set by the user in the Cursor UI.
